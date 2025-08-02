@@ -1,0 +1,204 @@
+{% extends "base.html" %} {# BARIS INI SANGAT PENTING! Ini menghubungkan ke base.html #}
+
+{% block title %}Pohon Keputusan C4.5{% endblock %}
+
+{% block content %}
+<div class="bg-dark-700 p-8 rounded-lg shadow-lg">
+    <h1 class="text-3xl font-bold text-blue-500 mb-6">Decision Tree Algoritma C4.5</h1>
+
+    <div class="mb-6 p-4 bg-dark-800 rounded-lg border border-gray-700 text-center">
+        {% if accuracy is not none %}
+            <p class="text-gray-300 font-semibold">Akurasi Model (pada data pelatihan): <span class="text-green-500">{{ "%.2f" | format(accuracy * 100) }}%</span></p>
+        {% else %}
+            <p class="text-gray-400">Akurasi model tidak tersedia.</p>
+        {% endif %}
+    </div>
+ {# Bagian Partisi Data #}
+    <h2 class="text-2xl font-bold text-blue-400 mb-4">Informasi Partisi Data Training dan Testing</h2>
+    {% if partition_data %}
+    <div class="overflow-x-auto rounded-lg shadow-md border border-gray-700 mb-6">
+        <table class="min-w-full bg-dark-800 text-gray-300">
+            <thead class="bg-dark-900 text-gray-100">
+                <tr>
+                    <th class="py-3 px-4 text-left">Kelas Target</th>
+                    <th class="py-3 px-4 text-left">Jumlah Data (Total)</th>
+                    <th class="py-3 px-4 text-left">Data Training</th>
+                    <th class="py-3 px-4 text-left">Data Testing</th>
+                </tr>
+            </thead>
+            <tbody>
+                <tr class="border-b border-gray-700 hover:bg-dark-700">
+                    <td class="py-3 px-4">Ya</td>
+                    <td class="py-3 px-4">{{ partition_data['total_ya'] }}</td>
+                    <td class="py-3 px-4">{{ partition_data['train_ya'] }}</td>
+                    <td class="py-3 px-4">{{ partition_data['test_ya'] }}</td>
+                </tr>
+                <tr class="border-b border-gray-700 hover:bg-dark-700">
+                    <td class="py-3 px-4">Tidak</td>
+                    <td class="py-3 px-4">{{ partition_data['total_tidak'] }}</td>
+                    <td class="py-3 px-4">{{ partition_data['train_tidak'] }}</td>
+                    <td class="py-3 px-4">{{ partition_data['test_tidak'] }}</td>
+                </tr>
+            </tbody>
+        </table>
+    </div>
+    <p class="text-gray-400 text-sm mt-4">Pembagian data dilakukan secara otomatis dengan rasio 70% training dan 30% testing setelah penanganan ketidakseimbangan kelas menggunakan SMOTE.</p>
+    {% else %}
+    <p class="text-gray-400">Tidak ada data partisi yang tersedia. Harap pastikan dataset Anda terisi.</p>
+    {% endif %}
+    {% if tree_image_base64 %} {# Sekarang mengharapkan 'tree_content' yang berisi SVG #}
+    <div class="tree-controls flex justify-center gap-4 mb-4">
+    <script src="{{ url_for('static', filename='js/tree_viewer.js') }}"></script>
+    <button id="zoomInBtn" class="btn btn-secondary">Zoom In</button>
+    <button id="zoomOutBtn" class="btn btn-secondary">Zoom Out</button>
+    <button id="resetZoomBtn" class="btn btn-secondary">Reset Zoom</button>
+    <button id="downloadBtn" class="btn btn-success">Download PNG HD</button>
+    </div>
+
+    <div class="tree-container" id="treeContainer">
+        <!-- SVG akan di-embed langsung di sini -->
+        <img src="data:image/png;base64,{{ tree_image_base64 }}" alt="Decision Tree Visualization" class="max-w-full h-auto rounded-lg shadow-lg">
+    </div>
+    <p class="text-gray-400 mt-4 text-sm text-center">
+        Gunakan tombol di atas untuk zoom. Anda juga dapat mengklik dan menarik pohon untuk menggesernya.
+    </p>
+
+    <script>
+        document.addEventListener('DOMContentLoaded', function() {
+            const treeContainer = document.getElementById('treeContainer');
+            const svgElement = treeContainer.querySelector('svg'); // Coba ambil SVG jika ada
+            const imgElement = treeContainer.querySelector('img'); // Ambil IMG jika ada
+
+            let targetElement = null;
+            if (svgElement) {
+                targetElement = svgElement;
+            } else if (imgElement) {
+                targetElement = imgElement;
+            }
+
+            if (!targetElement) {
+                console.error('Tidak ada elemen SVG atau IMG yang ditemukan di dalam treeContainer.');
+                return;
+            }
+
+            // Dapatkan viewBox awal dari SVG atau gunakan nilai default jika tidak ada
+            let initialViewBox = { x: 0, y: 0, width: targetElement.width.baseVal.value, height: targetElement.height.baseVal.value };
+            if (targetElement.tagName === 'SVG') {
+                const currentViewBoxAttr = targetElement.getAttribute('viewBox');
+                if (currentViewBoxAttr) {
+                    const parts = currentViewBoxAttr.split(' ').map(Number);
+                    if (parts.length === 4) {
+                        initialViewBox = { x: parts[0], y: parts[1], width: parts[2], height: parts[3] };
+                    }
+                }
+            }
+            
+            let x = initialViewBox.x;
+            let y = initialViewBox.y;
+            let width = initialViewBox.width;
+            let height = initialViewBox.height;
+
+            function updateViewBox() {
+                if (targetElement.tagName === 'SVG') {
+                    targetElement.setAttribute('viewBox', `${x} ${y} ${width} ${height}`);
+                } else if (targetElement.tagName === 'IMG') {
+                    // Untuk gambar, kita bisa mengubah ukuran kontainer atau menggunakan CSS transform
+                    // Untuk kesederhanaan, kita akan mengubah ukuran gambar dan posisi dalam kontainer
+                    // Ini mungkin tidak sepresisi viewBox SVG, tapi akan memberikan efek zoom/pan
+                    // Alternatif yang lebih baik adalah menggunakan library seperti Panzoom
+                    // Untuk saat ini, kita akan coba scaling sederhana
+                    targetElement.style.width = `${width}px`;
+                    targetElement.style.height = `${height}px`;
+                    targetElement.style.transform = `translate(${-x}px, ${-y}px)`;
+                }
+            }
+
+            let isPanning = false;
+            let startX, startY;
+
+            // Pan functions
+            treeContainer.addEventListener('mousedown', (e) => {
+                if (e.button === 0) { // Left click
+                    isPanning = true;
+                    startX = e.clientX;
+                    startY = e.clientY;
+                    treeContainer.style.cursor = 'grabbing';
+                }
+            });
+
+            treeContainer.addEventListener('mousemove', (e) => {
+                if (!isPanning) return;
+                // Hitung pergerakan mouse dalam koordinat SVG/Gambar
+                const dx = (e.clientX - startX) * (width / treeContainer.offsetWidth);
+                const dy = (e.clientY - startY) * (height / treeContainer.offsetHeight);
+                x -= dx;
+                y -= dy;
+                startX = e.clientX;
+                startY = e.clientY;
+                updateViewBox();
+            });
+
+            treeContainer.addEventListener('mouseup', () => {
+                isPanning = false;
+                treeContainer.style.cursor = 'grab';
+            });
+
+            treeContainer.addEventListener('mouseleave', () => {
+                isPanning = false;
+                treeContainer.style.cursor = 'grab';
+            });
+
+            // Zoom In/Out functions (centered on mouse or container center for buttons)
+            function zoom(factor, clientX, clientY) {
+                const containerRect = treeContainer.getBoundingClientRect(); // Gunakan treeContainer untuk posisi relatif
+                const svgX = clientX - containerRect.left;
+                const svgY = clientY - containerRect.top;
+
+                // Konversi koordinat mouse dari layar ke koordinat SVG/Gambar
+                const worldX = x + svgX / containerRect.width * width;
+                const worldY = y + svgY / containerRect.height * height;
+
+                width /= factor;
+                height /= factor;
+
+                x = worldX - svgX / containerRect.width * width;
+                y = worldY - svgY / containerRect.height * height;
+
+                updateViewBox();
+            }
+
+            // Mouse wheel zoom
+            treeContainer.addEventListener('wheel', (e) => {
+                e.preventDefault(); // Mencegah scrolling halaman
+                const zoomFactor = e.deltaY < 0 ? 1.1 : 0.9; // Zoom in/out factor
+                zoom(zoomFactor, e.clientX, e.clientY);
+            });
+
+            // Button controls
+            document.getElementById('zoomInBtn').addEventListener('click', () => {
+                const containerRect = treeContainer.getBoundingClientRect();
+                zoom(1.2, containerRect.left + containerRect.width / 2, containerRect.top + containerRect.height / 2);
+            });
+
+            document.getElementById('zoomOutBtn').addEventListener('click', () => {
+                const containerRect = treeContainer.getBoundingClientRect();
+                zoom(0.8, containerRect.left + containerRect.width / 2, containerRect.top + containerRect.height / 2);
+            });
+
+            document.getElementById('resetZoomBtn').addEventListener('click', () => {
+                x = initialViewBox.x;
+                y = initialViewBox.y;
+                width = initialViewBox.width;
+                height = initialViewBox.height;
+                updateViewBox();
+            });
+
+            // Set initial cursor style
+            treeContainer.style.cursor = 'grab';
+        });
+    </script>
+    {% else %}
+    <p class="text-gray-400">Pohon keputusan tidak dapat ditampilkan. Harap periksa data dataset dan pastikan Graphviz telah terinstal dan terkonfigurasi dengan benar di sistem Anda.</p>
+    {% endif %}
+</div>
+{% endblock %}
